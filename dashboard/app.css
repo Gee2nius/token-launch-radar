@@ -97,7 +97,16 @@ h3 { font-size: 16px; margin: 0 0 6px; }
 
 .board-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
 
-.board { width: 100%; border-collapse: collapse; font-size: 14px; }
+.board { width: 100%; border-collapse: collapse; font-size: 13.5px; table-layout: fixed; }
+.board th:nth-child(1), .board td:nth-child(1) { width: 6%; }
+.board th:nth-child(2), .board td:nth-child(2) { width: 24%; }
+.board th:nth-child(3), .board td:nth-child(3) { width: 12%; }
+.board th:nth-child(4), .board td:nth-child(4) { width: 12%; }
+.board th:nth-child(5), .board td:nth-child(5) { width: 8%; }
+.board th:nth-child(6), .board td:nth-child(6) { width: 12%; }
+.board th:nth-child(7), .board td:nth-child(7) { width: 11%; }
+.board th:nth-child(8), .board td:nth-child(8) { width: 8%; }
+.board th:nth-child(9), .board td:nth-child(9) { width: 7%; }
 .board th, .board td { padding: 6px 8px; border-bottom: 1px solid rgba(36, 51, 84, 0.6); text-align: left; vertical-align: top; }
 .board th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; }
 .board .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

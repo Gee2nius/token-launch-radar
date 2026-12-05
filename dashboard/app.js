@@ -113,7 +113,7 @@
         '<td class="num">' + r.rank + '</td>' +
         '<td><span class="proto-name">' + esc(r.name) + '</span>' +
           (r.watchlist ? ' <span class="watch-dot">WATCHLIST</span>' : '') +
-          '<div class="proto-sub">' + esc(r.category || 'uncategorised') + ' · ' +
+          '<div class="proto-sub">' + esc(r.category || 'uncategorised') + (r.curated ? ' · curated TVL' : '') + ' · ' +
             esc(r.chains.slice(0, 2).join(', ')) + (r.chains.length > 2 ? ' +' + (r.chains.length - 2) : '') + '</div></td>' +
         '<td class="num">' + fmtUsd(r.implied) + '</td>' +
         '<td class="num">' + r.value.rankLo + '–' + r.value.rankHi + '</td>' +
@@ -146,7 +146,8 @@
     var html =
       '<h2>' + esc(r.name) + '</h2>' +
       '<div class="slug">' + esc(r.slug) + ' · ' + esc(r.category || 'uncategorised') + ' · ' + esc(r.chains.join(', ')) +
-        (r.watchlist ? ' · <span class="watch-dot">WATCHLIST</span>' : '') + '</div>' +
+        (r.watchlist ? ' · <span class="watch-dot">WATCHLIST</span>' : '') +
+        (r.curated ? ' · curated TVL (allocated, not owned)' : '') + '</div>' +
       '<span class="verdict ' + p.verdict + '">' + p.verdict + '</span>' +
       '<h3>Implied value</h3>' +
       '<dl class="kv">' +
@@ -244,9 +245,18 @@
     var h = window.location.hash || '';
     var detail = h.match(/detail=([a-z0-9-]+)/i);
     var verdict = h.match(/verdict=(farm|watch|skip)/i);
+    var sort = h.match(/sort=(rank|odds|ev|tvl|change7d)/i);
     if (verdict) {
       state.verdict = verdict[1].toLowerCase();
       document.getElementById('verdict').value = state.verdict;
+    }
+    if (h.indexOf('watchlist') !== -1) {
+      state.watchlistOnly = true;
+      document.getElementById('watchlistOnly').checked = true;
+    }
+    if (sort) {
+      state.sort = sort[1].toLowerCase();
+      document.getElementById('sort').value = state.sort;
     }
     renderBoard();
     if (detail) select(detail[1], false);
@@ -258,7 +268,7 @@
       var panel = document.getElementById('detail');
       var headings = panel.querySelectorAll('h3');
       headings.forEach(function (hd) {
-        if (hd.textContent.indexOf('Farm plan') === 0) panel.scrollTop = hd.offsetTop - 12;
+        if (hd.textContent.indexOf('Token odds') === 0) panel.scrollTop = hd.offsetTop - 12;
       });
     }
   }

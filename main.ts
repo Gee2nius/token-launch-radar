@@ -97,6 +97,7 @@ function dataJs(snap: Snapshot, build: ReturnType<typeof buildBoard>): string {
       tvl: r.tvlUsd,
       change7d: r.change7d,
       watchlist: r.watchlist,
+      curated: r.curated,
       odds: round6(r.odds),
       value: {
         rawCurve: Math.round(r.value.rawCurveUsd),

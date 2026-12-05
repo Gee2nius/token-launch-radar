@@ -91,6 +91,7 @@ export interface BoardRow {
   tvlUsd: number;
   change7d: number | null;
   watchlist: boolean;
+  curated: boolean;
   value: ValueBreakdown;
   odds: number;
   plan: FarmPlan;
@@ -482,13 +483,14 @@ function walkForwardMae(
   return { mae: total / test.length, train: train.length, test: test.length };
 }
 
-// Bootstrap over the anchors and the term parameters: resample the
-// anchor set, jitter the haircut and seasoning within plausible
-// ranges, refit the curve and re-rank the board, so each row
-// carries a rank range and a value range instead of a
-// false-precision point claim. (Curve parameters alone cannot
-// reorder the board — the curve is monotonic in effective TVL —
-// so the term jitter is what makes the ranges honest.)
+// Bootstrap over the anchors, the term parameters and the model's
+// own residuals: resample the anchor set, jitter the haircut and
+// seasoning within plausible ranges, refit the curve, then add a
+// resampled anchor residual to each row's log value before
+// re-ranking. The residual term is what makes the ranges honest:
+// the curve's held-out miss on traded peers is a factor of about
+// five, so a rank range that ignored residuals would claim a
+// certainty the model does not have.
 function bootstrapRanges(
   anchors: Protocol[],
   rows: Protocol[],
@@ -497,6 +499,12 @@ function bootstrapRanges(
   reps: number,
 ): Map<string, { rankLo: number; rankHi: number; valueLo: number; valueHi: number }> {
   const rng = mulberry32(20261114);
+  const fullCurve = fitCurve(anchors, asOf, medians);
+  const residuals = anchors.map(
+    (p) =>
+      Math.log10(p.mcap_usd as number) -
+      (fullCurve.a + fullCurve.b * Math.log10(effectiveTvl(p, asOf, medians).effTvl)),
+  );
   const ranksBySlug = new Map<string, number[]>();
   const valuesBySlug = new Map<string, number[]>();
   for (const p of rows) {
@@ -515,14 +523,13 @@ function bootstrapRanges(
     };
     const curve = fitCurve(sample, asOf, medians, params);
     const scored = rows
-      .map((p) => ({
-        slug: p.slug,
-        value: Math.pow(
-          10,
-          curve.a + curve.b * Math.log10(effectiveTvl(p, asOf, medians, undefined, params).effTvl),
-        ),
-        tvl: p.tvl_usd,
-      }))
+      .map((p) => {
+        const logValue =
+          curve.a +
+          curve.b * Math.log10(effectiveTvl(p, asOf, medians, undefined, params).effTvl) +
+          residuals[Math.floor(rng() * residuals.length)];
+        return { slug: p.slug, value: Math.pow(10, logValue), tvl: p.tvl_usd };
+      })
       .sort((x, y) => y.value - x.value || y.tvl - x.tvl || x.slug.localeCompare(y.slug));
     scored.forEach((s, idx) => {
       ranksBySlug.get(s.slug)?.push(idx + 1);
@@ -787,7 +794,7 @@ function farmersEstimate(tvlUsd: number): number {
   return Math.round(clamp(tvlUsd / 100_000, 300, 300_000));
 }
 
-type PlanKind = 'dex' | 'lending' | 'yield' | 'derivatives' | 'allocator' | 'rwa' | 'generic';
+type PlanKind = 'dex' | 'lending' | 'yield' | 'derivatives' | 'allocator' | 'rwa' | 'prediction' | 'generic';
 
 function planKind(p: Protocol): PlanKind {
   switch (p.category) {
@@ -807,6 +814,8 @@ function planKind(p: Protocol): PlanKind {
       return 'allocator';
     case 'RWA':
       return 'rwa';
+    case 'Prediction Market':
+      return 'prediction';
     default:
       return 'generic';
   }
@@ -908,10 +917,10 @@ function actionSteps(kind: PlanKind, p: Protocol, n: PlanNumbers): string[] {
       ];
     case 'allocator':
       return [
-        `Connect a dedicated farming wallet on ${n.chain} and fund it with ${cap}; these protocols allocate other people's capital, so the farmable surface is the deposit side.`,
-        `Deposit ${half} into the flagship strategy on ${n.chain} for the full ${WEEKS} weeks; gas is about ${gas} a week, roughly ${fmtUsd(n.gasTotal)} for the season.`,
-        `Read the curator's monthly allocation report and note any strategy change; an unexplained shift into illiquid or leveraged strategies is the exit signal for this plan.`,
-        `Withdraw and reassess if the strategy's net return trails the 4.2% T-bill baseline by more than the lockup cost of ${fmtUsd(n.lockup)} over the season.`,
+        `Connect a dedicated farming wallet on ${n.chain} and fund it with ${cap}; these protocols allocate other people's capital, so the farmable surface is the deposit side, and the TVL on this board is curated vault assets rather than the curator's own.`,
+        `Deposit ${half} into the flagship vault on ${n.chain} for the full ${WEEKS} weeks and record the curator fee shown at deposit; gas is about ${gas} a week, roughly ${fmtUsd(n.gasTotal)} for the season.`,
+        `Read the curator's monthly allocation report and note any strategy change or fee change; an unexplained shift into illiquid or leveraged strategies, or a fee rise with no performance to show for it, is the exit signal for this plan.`,
+        `Withdraw and reassess if the vault's net return trails the 4.2% T-bill baseline by more than the lockup cost of ${fmtUsd(n.lockup)} over the season, or if the underlying lending market it allocates to announces its own token first.`,
       ];
     case 'rwa':
       return [
@@ -920,14 +929,52 @@ function actionSteps(kind: PlanKind, p: Protocol, n: PlanNumbers): string[] {
         `Track distributions monthly and record them; yield paid in cash terms counts against the plan's ${fmtUsd(n.cost)} cost, yield promised in points does not.`,
         `Exit if distributions stop or the underlying asset's reporting goes quiet for a month; with real-world collateral, silence is the risk signal that matters.`,
       ];
+    case 'prediction':
+      return [
+        `Connect a dedicated farming wallet on ${n.chain} and fund it with ${cap} you can afford to lose entirely; prediction-market farming is paid in volume and maker flow, and both require risking principal on outcomes.`,
+        `Each week place small maker orders (about ${fmtUsd(n.capital / 10)} per market) in the deepest recurring markets — weekly price and sports markets rather than one-off events — and let them fill passively; gas is about ${gas} a week.`,
+        `Cap directional exposure: never hold more than ${fmtUsd(n.capital * 0.2)} of open outcome risk at once, and stop the week realized losses pass ${fmtUsd(n.capital * 0.1)}; volume bought with losses is the most expensive kind.`,
+        `Record weekly volume, maker rebates and profit; if cumulative losses pass the plan's ${fmtUsd(n.cost)} season cost before week ${WEEKS}, the plan has spent its budget and should stop.`,
+      ];
     default:
       return [
-        `Connect a dedicated farming wallet on ${n.chain} and fund it with ${cap}; set a weekly 15-minute session for ${WEEKS} weeks.`,
-        `Use the protocol's core action weekly with about ${half} of the budget — deposit, swap or stake, whichever the product is built around — at roughly ${gas} of gas a week on ${n.chain}.`,
-        `Keep a balance of at least ${half} in the protocol between sessions so the account reads as a user, not a visitor; the lockup costs about ${fmtUsd(n.lockup)} at a 4.2% T-bill rate.`,
+        `Connect a dedicated farming wallet on ${n.chain} and fund it with ${cap}; set a weekly 15-minute session for ${WEEKS} weeks and keep a simple log of every action, amount and fee.`,
+        `Use the protocol's core product weekly with about ${half} of the budget — the deposit, swap, stake or trade the product is built around — at roughly ${gas} of gas a week on ${n.chain}, about ${fmtUsd(n.gasTotal)} across the season.`,
+        `Keep a balance of at least ${half} in the protocol between sessions so the account reads as a user, not a visitor; the lockup costs about ${fmtUsd(n.lockup)} at a 4.2% T-bill rate, and idle weeks are how farms quietly lose money.`,
         `Once a month record balances, points and any announced token terms; if the team rules out a farmer allocation, stop — the thesis this plan is priced on is gone.`,
       ];
   }
+}
+
+function skipSteps(p: Protocol, n: PlanNumbers): string[] {
+  const kind = planKind(p);
+  const opener = `Do not commit capital yet: at ${fmtPct(n.oddsPct, 0)} peer-record token odds, a ${fmtUsd(n.cost)} season on ${n.chain} needs an allocation of ${fmtUsd(n.requiredShare)} — ${n.breakEvenMultiple.toFixed(1)}× the assumed median farmer's share — just to break even.`;
+  const monthly: Record<PlanKind, string> = {
+    dex: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a liquidity-mining schedule; any of the three reopens this plan at a better price.`,
+    lending: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a borrow-incentive schedule; any of the three reopens this plan at a better price.`,
+    yield: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a vault-incentive schedule; any of the three reopens this plan at a better price.`,
+    derivatives: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a volume-rebate schedule; any of the three reopens this plan at a better price.`,
+    allocator: `Spend ten minutes a month instead: read ${p.name}'s latest allocation report and check for a token announcement, a points program with published terms, or a curator-fee change; any of the three reopens this plan at a better price. Note the TVL here is curated vault assets, not the curator's own.`,
+    rwa: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, widened eligibility, or published distribution terms; any of the three reopens this plan at a better price.`,
+    prediction: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or maker-rebate terms; any of the three reopens this plan at a better price.`,
+    generic: `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a farmer allocation; any of the three reopens this plan at a better price.`,
+  };
+  const triggers: Record<PlanKind, string> = {
+    dex: `Watch the volume line: sustained weekly volume growth with TVL holding above ${fmtUsd(n.tvl)} would lift the odds enough to reprice the plan; TVL alone, bought by incentives, does not.`,
+    lending: `Watch the borrow line: utilization holding above 60% with TVL above ${fmtUsd(n.tvl)} would lift the odds enough to reprice the plan; supply-only growth does not.`,
+    yield: `Watch the net-yield line: a vault yield holding above the 4.2% T-bill baseline after fees, with TVL above ${fmtUsd(n.tvl)}, would lift the odds enough to reprice the plan.`,
+    derivatives: `Watch the open-interest line: open interest holding above half of TVL (${fmtUsd(n.tvl / 2)}) for a month would lift the odds enough to reprice the plan; a single volume spike does not.`,
+    allocator: `Watch the allocation line: new vaults filling without incentives, or the underlying market's own token launching first, would reprice this plan; curated TVL growth alone does not, because it is other people's money moving.`,
+    rwa: `Watch the distribution line: a second consecutive month of on-time distributions with reporting intact would lift the odds enough to reprice the plan; a missed report closes it.`,
+    prediction: `Watch the market line: weekly volume holding above ${fmtUsd(n.tvl / 4)} across recurring markets would lift the odds enough to reprice the plan; one viral event market does not.`,
+    generic: `Watch the TVL line: a sustained rise above ${fmtUsd(n.tvl * 1.5)} or a seven-day gain holding over 15% would lift the odds enough to reprice the plan; below that, waiting is free and farming is a donation.`,
+  };
+  return [
+    opener,
+    monthly[kind],
+    triggers[kind],
+    `If a token is announced, reprice before acting: the plan only pays if your expected allocation beats ${fmtUsd(n.requiredShare)} after the ${fmtUsd(n.cost)} season cost, at the odds the announcement itself creates.`,
+  ];
 }
 
 function buildFarmPlan(p: Protocol, impliedUsd: number, odds: number): FarmPlan {
@@ -935,18 +982,7 @@ function buildFarmPlan(p: Protocol, impliedUsd: number, odds: number): FarmPlan 
   const verdict = verdictFor(n, odds);
   const steps: string[] = [];
   if (verdict === 'skip') {
-    steps.push(
-      `Do not commit capital yet: at ${fmtPct(n.oddsPct, 0)} peer-record token odds, a ${fmtUsd(n.cost)} season on ${n.chain} needs an allocation of ${fmtUsd(n.requiredShare)} — ${n.breakEvenMultiple.toFixed(1)}× the assumed median farmer's share — just to break even.`,
-    );
-    steps.push(
-      `Spend ten minutes a month instead: check whether ${p.name} has announced a token, a points program with published terms, or a farmer allocation; any of the three reopens this plan at a better price.`,
-    );
-    steps.push(
-      `Watch the TVL line: a sustained rise above ${fmtUsd(n.tvl * 1.5)} or a seven-day gain holding over 15% would lift the odds enough to reprice the plan; below that, waiting is free and farming is a donation.`,
-    );
-    steps.push(
-      `If a token is announced, reprice before acting: the plan only pays if your expected allocation beats ${fmtUsd(n.requiredShare)} after the ${fmtUsd(n.cost)} season cost, at the odds the announcement itself creates.`,
-    );
+    steps.push(...skipSteps(p, n));
   } else {
     steps.push(...actionSteps(planKind(p), p, n));
     steps.push(
@@ -1027,6 +1063,7 @@ export function buildBoard(snap: Snapshot): BoardBuild {
       tvlUsd: p.tvl_usd,
       change7d: p.change_7d,
       watchlist: watchlist.has(p.slug),
+      curated: p.category === 'Risk Curators' || p.category === 'Onchain Capital Allocator',
       value: {
         impliedUsd,
         rawCurveUsd: raw.rawCurveUsd,

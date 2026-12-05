@@ -70,10 +70,10 @@
           <tr>
             <th class="num">Rank</th>
             <th>Protocol</th>
-            <th class="num">Implied value</th>
-            <th class="num">Rank range</th>
-            <th class="num">Token odds</th>
-            <th class="num">Expected value</th>
+            <th class="num">Implied</th>
+            <th class="num">Range</th>
+            <th class="num">Odds</th>
+            <th class="num">Exp. value</th>
             <th>Verdict</th>
             <th class="num">TVL</th>
             <th class="num">7d</th>
@@ -119,7 +119,7 @@
     <div class="method-grid">
       <article>
         <h3>Value model</h3>
-        <p>Anchors are the <span id="anchorN"></span> protocols that record both a token and a market cap. The model is one global size curve — log market cap on log TVL, slope <span id="slopeN"></span> — fitted on the anchors' <em>effective</em> TVL: raw TVL haircut for a seven-day growth spike (TVL bought by incentives mean-reverts, and the anchors' own regression puts a negative sign on momentum) and seasoned by tracking age, so TVL that arrived last month counts for less than TVL that stayed. Per-category curves were fitted too and rejected: held out, they lose to the global curve, so the board does not use them.</p>
+        <p>Anchors are the <span id="anchorN"></span> protocols that record both a token and a market cap. The model is one global size curve — log market cap on log TVL, slope <span id="slopeN"></span> — fitted on the anchors' <em>effective</em> TVL: raw TVL haircut for a seven-day growth spike and seasoned by tracking age, so TVL that arrived last month counts for less than TVL that stayed. The signs come from the anchors' own regression, which puts −0.35 on momentum and −0.23 on log-age: spiking TVL trades at lower multiples, and so does old TVL. Per-category curves were fitted too and rejected: held out, they lose to the global curve, so the board does not use them. Rank and value ranges come from a bootstrap over anchors, term parameters and the model's own residuals, so they carry the curve's held-out miss instead of hiding it. Curator rows are flagged: their TVL is vault assets they allocate, not assets they own, and their implied values should be read with that overlap in mind.</p>
         <p id="valueTests" class="testline"></p>
         <p>The placebo feeds the shipped model another protocol's growth and age. If permuted inputs did as well as real ones, the terms would be noise and this board would say so; the test line above is computed from the snapshot at runtime, not typed in.</p>
       </article>
