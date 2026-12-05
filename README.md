@@ -1,6 +1,10 @@
 # Token Launch Radar
 
-A make.fun bounty entry: a radar for token launches that have not happened yet.
+[![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/Gee2nius/token-launch-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/Gee2nius/token-launch-radar/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+
+An entry for make.fun's ["Build the best token launch radar"](https://make.fun/bounty/token-radar-01) bounty: a radar for token launches that have not happened yet.
 
 The program reads the sealed DefiLlama snapshot (758 protocols, fetched once by the house) and derives everything the board claims from the snapshot's own figures:
 
