@@ -114,19 +114,19 @@
     </div>
   </section>
 
-  <section class="method" aria-label="Methodology and validation">
+  <section class="method" id="method" aria-label="Methodology and validation">
     <h2>Method, and the tests it had to pass</h2>
     <div class="method-grid">
       <article>
         <h3>Value model</h3>
-        <p>Anchors are the <span id="anchorN"></span> protocols that record both a token and a market cap. The model is one global size curve — log market cap on log TVL, slope <span id="slopeN"></span> — fitted on the anchors' <em>effective</em> TVL: raw TVL haircut for a seven-day growth spike and seasoned by tracking age, so TVL that arrived last month counts for less than TVL that stayed. The signs come from the anchors' own regression, which puts −0.35 on momentum and −0.23 on log-age: spiking TVL trades at lower multiples, and so does old TVL. Per-category curves were fitted too and rejected: held out, they lose to the global curve, so the board does not use them. Rank and value ranges come from a bootstrap over anchors, term parameters and the model's own residuals, so they carry the curve's held-out miss instead of hiding it. Curator rows are flagged: their TVL is vault assets they allocate, not assets they own, and their implied values should be read with that overlap in mind.</p>
-        <p id="valueTests" class="testline"></p>
-        <p>The placebo feeds the shipped model another protocol's growth and age. If permuted inputs did as well as real ones, the terms would be noise and this board would say so; the test line above is computed from the snapshot at runtime, not typed in.</p>
+        <p>Anchors are the {{ANCHORS}} protocols that record both a token and a market cap. The model is one global size curve — log market cap on log TVL, slope {{SLOPE}}, fitted by median regression so the largest outliers do not bend it — plus a category offset: each category's mean residual against the curve, shrunk toward zero by its anchor count, because a lending market and an RWA issuer of the same TVL do not trade at the same multiple. The curve sees <em>effective</em> TVL: raw TVL haircut for a seven-day growth spike and seasoned by tracking age, so TVL that arrived last month counts for less than TVL that stayed. The signs come from the anchors' own regression, which puts −0.35 on momentum and −0.23 on log-age. Separate per-category curves were fitted too and rejected ({{LOO_CAT_X}} held out); offsets keep the global slope and only shift the level. Rank and value ranges come from a bootstrap over anchors, term parameters and the model's own residuals, so they carry the held-out miss instead of hiding it. Curator rows are flagged: their TVL is vault assets they allocate, not assets they own.</p>
+        <p id="valueTests" class="testline">Held-out tests (leave-one-out on the {{ANCHORS}} anchors): shipped model mean miss {{LOO_FULL_X}}, median miss {{LOO_MEDIAN_X}}; curve alone {{LOO_CURVE_X}}; no model at all — every protocol at the anchors' median market-cap-to-TVL ratio — {{LOO_FLAT_X}}; placebo with permuted growth, age and category {{LOO_PLACEBO_X}}. Walk-forward (train on the {{WF_TRAIN}} earliest-listed anchors, test on the {{WF_TEST}} latest): shipped {{WF_FULL_X}} vs curve alone {{WF_CURVE_X}}. Every number is computed from the snapshot at runtime; the same numbers are stamped into this page when it is built.</p>
+        <p>The placebo feeds the shipped model another protocol's growth, age and category. If permuted inputs did as well as real ones, the terms would be noise and this board would say so.</p>
       </article>
       <article>
         <h3>Token odds</h3>
         <p>The snapshot carries no launch dates, so the odds model estimates what the peers' record supports: a logistic model of "records a token" on tracking age, seven-day growth, the category's token rate and size, fitted on all <span id="oddsN"></span> protocols. For a pre-token protocol the output is the share of comparable peers that carry a token — peer-record odds, labelled as such wherever they appear.</p>
-        <p id="oddsTests" class="testline"></p>
+        <p id="oddsTests" class="testline">Held-out tests: 5-fold cross-validation Brier {{BRIER}} against a name-length placebo at {{BRIER_PLACEBO}} (lower is better; the base rate alone scores about 0.248). Temporal walk-forward — fit on the {{ODDS_WF_TRAIN}} protocols listed before 2025, scored on the {{ODDS_WF_TEST}} listed after — Brier {{ODDS_WF}} against {{ODDS_WF_BASE}} for the base rate. The reliability table below is computed at runtime.</p>
         <div id="reliability"></div>
       </article>
       <article>

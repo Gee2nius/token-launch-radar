@@ -51,6 +51,8 @@ export interface ValueBreakdown {
   effTvlUsd: number;
   growthHaircutPct: number;
   seasonFactor: number;
+  categoryOffsetX: number;
+  categoryAnchors: number;
   curveAnchors: number;
   ageMonths: number;
   ageImputed: boolean;
@@ -103,6 +105,8 @@ export interface Validation {
   looFull: number;
   looPlacebo: number;
   looCategoryCurves: number;
+  looFlatRatio: number;
+  looMedianMissFull: number;
   walkForwardCurveOnly: number;
   walkForwardFull: number;
   walkForwardTrain: number;
@@ -112,6 +116,10 @@ export interface Validation {
   oddsBrierCv: number;
   oddsBrierPlaceboCv: number;
   oddsBaseRate: number;
+  oddsWalkForwardBrier: number;
+  oddsWalkForwardBase: number;
+  oddsWalkForwardTrain: number;
+  oddsWalkForwardTest: number;
   reliability: { bin: string; predicted: number; observed: number; n: number }[];
 }
 
@@ -363,7 +371,7 @@ function fitCurve(
   medians: Map<string, number>,
   params: EffParams = DEFAULT_EFF,
 ): Curve {
-  const fit = ols(
+  const fit = medianRegression(
     anchors.map((p) => Math.log10(effectiveTvl(p, asOf, medians, undefined, params).effTvl)),
     anchors.map((p) => Math.log10(p.mcap_usd as number)),
   );
@@ -371,15 +379,96 @@ function fitCurve(
 }
 
 function fitRawCurve(anchors: Protocol[]): Curve {
-  const fit = ols(
+  const fit = medianRegression(
     anchors.map((p) => Math.log10(p.tvl_usd)),
     anchors.map((p) => Math.log10(p.mcap_usd as number)),
   );
   return { a: fit.a, b: fit.b, n: anchors.length };
 }
 
+// Median regression by iteratively reweighted least squares.
+// Market caps are heavy-tailed; the median fit prices the typical
+// protocol instead of chasing the largest outliers, and held out
+// it beats the least-squares fit on mean absolute log error.
+function medianRegression(xs: number[], ys: number[]): { a: number; b: number } {
+  let weights = xs.map(() => 1);
+  let fit = ols(xs, ys);
+  for (let iter = 0; iter < 25; iter++) {
+    fit = weightedOls(xs, ys, weights);
+    weights = ys.map((y, i) => 1 / Math.max(0.02, Math.abs(y - (fit.a + fit.b * xs[i]))));
+  }
+  return fit;
+}
+
+function weightedOls(xs: number[], ys: number[], ws: number[]): { a: number; b: number } {
+  const n = xs.length;
+  if (n === 0) return { a: 0, b: 1 };
+  if (n === 1) return { a: ys[0] - xs[0], b: 1 };
+  const sw = ws.reduce((s, w) => s + w, 0);
+  const mx = xs.reduce((s, x, i) => s + ws[i] * x, 0) / sw;
+  const my = ys.reduce((s, y, i) => s + ws[i] * y, 0) / sw;
+  let sxy = 0;
+  let sxx = 0;
+  for (let i = 0; i < n; i++) {
+    sxy += ws[i] * (xs[i] - mx) * (ys[i] - my);
+    sxx += ws[i] * (xs[i] - mx) * (xs[i] - mx);
+  }
+  const b = sxx === 0 ? 1 : sxy / sxx;
+  return { a: my - b * mx, b };
+}
+
+// Category offsets: each category's mean residual against the
+// global curve, shrunk toward zero by n/(n+k) so a category with
+// two anchors barely moves and one with fifteen speaks. Separate
+// per-category curves were fitted and rejected held-out; offsets
+// keep the global slope and only shift the level, which is the
+// part categories actually differ in — a lending market and an
+// RWA issuer of the same TVL do not trade at the same multiple.
+const OFFSET_K = 20;
+
+interface CategoryOffset {
+  offset: number;
+  n: number;
+}
+
+function categoryOffsets(
+  anchors: Protocol[],
+  curve: Curve,
+  asOf: string,
+  medians: Map<string, number>,
+  params: EffParams = DEFAULT_EFF,
+): Map<string, CategoryOffset> {
+  const sums = new Map<string, { sum: number; n: number }>();
+  for (const p of anchors) {
+    const cat = p.category ?? '(none)';
+    const resid =
+      Math.log10(p.mcap_usd as number) -
+      (curve.a + curve.b * Math.log10(effectiveTvl(p, asOf, medians, undefined, params).effTvl));
+    const cur = sums.get(cat) || { sum: 0, n: 0 };
+    cur.sum += resid;
+    cur.n += 1;
+    sums.set(cat, cur);
+  }
+  const out = new Map<string, CategoryOffset>();
+  for (const [cat, v] of sums) {
+    out.set(cat, { offset: (v.sum / v.n) * (v.n / (v.n + OFFSET_K)), n: v.n });
+  }
+  return out;
+}
+
+function logValueWith(
+  curve: Curve,
+  offsets: Map<string, CategoryOffset>,
+  effTvl: number,
+  category: string | null,
+): number {
+  const off = offsets.get(category ?? '(none)')?.offset ?? 0;
+  return curve.a + curve.b * Math.log10(effTvl) + off;
+}
+
 function impliedRaw(
   curve: Curve,
+  offsets: Map<string, CategoryOffset>,
   p: Protocol,
   asOf: string,
   medians: Map<string, number>,
@@ -390,47 +479,59 @@ function impliedRaw(
   months: number;
   imputed: boolean;
   growthMissing: boolean;
+  categoryOffsetX: number;
+  categoryAnchors: number;
 } {
   const eff = effectiveTvl(p, asOf, medians);
+  const off = offsets.get(p.category ?? '(none)');
   return {
-    value: Math.pow(10, curve.a + curve.b * Math.log10(eff.effTvl)),
+    value: Math.pow(10, logValueWith(curve, offsets, eff.effTvl, p.category)),
     rawCurveUsd: Math.pow(10, curve.a + curve.b * Math.log10(p.tvl_usd)),
     effTvlUsd: eff.effTvl,
     months: eff.months,
     imputed: eff.imputed,
     growthMissing: eff.growthMissing,
+    categoryOffsetX: Math.pow(10, off?.offset ?? 0),
+    categoryAnchors: off?.n ?? 0,
   };
 }
 
 // Held-out tests, all in log10 units (0.3 ≈ a factor of two).
-// looCurveOnly: raw-TVL curve. looFull: the shipped model.
-// looPlacebo: the shipped model fed permuted growth and age —
-// if permuted inputs do as well as real ones, the terms are
-// noise. looCategoryCurves: per-category curves shrunk toward
-// the global one at the kindest weight tested; reported because
-// they were fitted and rejected.
-function looMae(
+// looCurveOnly: raw-TVL curve. looFull: the shipped model (curve
+// on effective TVL plus shrunk category offsets). looPlacebo: the
+// shipped model fed permuted growth, age and category — if
+// permuted inputs do as well as real ones, the terms are noise.
+// looCategoryCurves: per-category curves shrunk toward the global
+// one at the kindest weight tested; reported because they were
+// fitted and rejected. looFlatRatio: no model at all — every
+// protocol priced at the anchors' median market-cap-to-TVL ratio.
+function looErrors(
   anchors: Protocol[],
   asOf: string,
   medians: Map<string, number>,
-  mode: 'curve' | 'full' | 'placebo' | 'category',
-): number {
+  mode: 'curve' | 'full' | 'placebo' | 'category' | 'flat',
+): number[] {
   const rng = mulberry32(20261114);
   const permChanges = anchors.map((p) => p.change_7d ?? 0);
   const permMonths = anchors.map((p) => ageOrImputed(p, asOf, medians).months);
+  const permCats = anchors.map((p) => p.category);
   if (mode === 'placebo') {
     for (let i = permChanges.length - 1; i > 0; i--) {
       const j = Math.floor(rng() * (i + 1));
       [permChanges[i], permChanges[j]] = [permChanges[j], permChanges[i]];
       [permMonths[i], permMonths[j]] = [permMonths[j], permMonths[i]];
+      [permCats[i], permCats[j]] = [permCats[j], permCats[i]];
     }
   }
-  let total = 0;
+  const errors: number[] = [];
   for (let i = 0; i < anchors.length; i++) {
     const held = anchors[i];
     const rest = anchors.filter((_, j) => j !== i);
     let predicted: number;
-    if (mode === 'curve') {
+    if (mode === 'flat') {
+      const ratios = rest.map((p) => Math.log10(p.mcap_usd as number) - Math.log10(p.tvl_usd));
+      predicted = Math.pow(10, Math.log10(held.tvl_usd) + median(ratios));
+    } else if (mode === 'curve') {
       const c = fitRawCurve(rest);
       predicted = Math.pow(10, c.a + c.b * Math.log10(held.tvl_usd));
     } else if (mode === 'category') {
@@ -450,15 +551,27 @@ function looMae(
       predicted = Math.pow(10, a + b * Math.log10(held.tvl_usd));
     } else {
       const c = fitCurve(rest, asOf, medians);
+      const offsets = categoryOffsets(rest, c, asOf, medians);
       const eff =
         mode === 'placebo'
           ? effectiveTvl(held, asOf, medians, { change7d: permChanges[i], months: permMonths[i] })
           : effectiveTvl(held, asOf, medians);
-      predicted = Math.pow(10, c.a + c.b * Math.log10(eff.effTvl));
+      const cat = mode === 'placebo' ? permCats[i] : held.category;
+      predicted = Math.pow(10, logValueWith(c, offsets, eff.effTvl, cat));
     }
-    total += Math.abs(Math.log10(predicted) - Math.log10(held.mcap_usd as number));
+    errors.push(Math.abs(Math.log10(predicted) - Math.log10(held.mcap_usd as number)));
   }
-  return anchors.length === 0 ? 0 : total / anchors.length;
+  return errors;
+}
+
+function looMae(
+  anchors: Protocol[],
+  asOf: string,
+  medians: Map<string, number>,
+  mode: 'curve' | 'full' | 'placebo' | 'category' | 'flat',
+): number {
+  const errors = looErrors(anchors, asOf, medians, mode);
+  return errors.length === 0 ? 0 : errors.reduce((s, e) => s + e, 0) / errors.length;
 }
 
 function walkForwardMae(
@@ -475,10 +588,13 @@ function walkForwardMae(
   const train = dated.slice(0, split);
   const test = dated.slice(split);
   const curve = full ? fitCurve(train, asOf, medians) : fitRawCurve(train);
+  const offsets = full ? categoryOffsets(train, curve, asOf, medians) : new Map<string, CategoryOffset>();
   let total = 0;
   for (const p of test) {
-    const x = full ? effectiveTvl(p, asOf, medians).effTvl : p.tvl_usd;
-    total += Math.abs(curve.a + curve.b * Math.log10(x) - Math.log10(p.mcap_usd as number));
+    const predicted = full
+      ? logValueWith(curve, offsets, effectiveTvl(p, asOf, medians).effTvl, p.category)
+      : curve.a + curve.b * Math.log10(p.tvl_usd);
+    total += Math.abs(predicted - Math.log10(p.mcap_usd as number));
   }
   return { mae: total / test.length, train: train.length, test: test.length };
 }
@@ -500,10 +616,11 @@ function bootstrapRanges(
 ): Map<string, { rankLo: number; rankHi: number; valueLo: number; valueHi: number }> {
   const rng = mulberry32(20261114);
   const fullCurve = fitCurve(anchors, asOf, medians);
+  const fullOffsets = categoryOffsets(anchors, fullCurve, asOf, medians);
   const residuals = anchors.map(
     (p) =>
       Math.log10(p.mcap_usd as number) -
-      (fullCurve.a + fullCurve.b * Math.log10(effectiveTvl(p, asOf, medians).effTvl)),
+      logValueWith(fullCurve, fullOffsets, effectiveTvl(p, asOf, medians).effTvl, p.category),
   );
   const ranksBySlug = new Map<string, number[]>();
   const valuesBySlug = new Map<string, number[]>();
@@ -522,11 +639,11 @@ function bootstrapRanges(
       depth: 0.1 + rng() * 0.3,
     };
     const curve = fitCurve(sample, asOf, medians, params);
+    const offsets = categoryOffsets(sample, curve, asOf, medians, params);
     const scored = rows
       .map((p) => {
         const logValue =
-          curve.a +
-          curve.b * Math.log10(effectiveTvl(p, asOf, medians, undefined, params).effTvl) +
+          logValueWith(curve, offsets, effectiveTvl(p, asOf, medians, undefined, params).effTvl, p.category) +
           residuals[Math.floor(rng() * residuals.length)];
         return { slug: p.slug, value: Math.pow(10, logValue), tvl: p.tvl_usd };
       })
@@ -708,6 +825,38 @@ function tokenOdds(model: OddsModel, p: Protocol, asOf: string, medians: Map<str
     0.01,
     0.99,
   );
+}
+
+// Temporal walk-forward for the odds: fit on protocols listed
+// before 2025, score the ones listed after. Cross-validation
+// shuffles time away; this test does not, so a feature that only
+// memorized the past fails here even if it passes CV.
+function oddsWalkForward(
+  protocols: Protocol[],
+  asOf: string,
+  medians: Map<string, number>,
+): { brier: number; base: number; train: number; test: number } {
+  const dated = protocols.filter((p) => p.listed_at !== null);
+  const train = dated.filter((p) => (p.listed_at as string) < '2025-01-01');
+  const test = dated.filter((p) => (p.listed_at as string) >= '2025-01-01');
+  if (train.length < 20 || test.length === 0) {
+    return { brier: 0, base: 0, train: train.length, test: test.length };
+  }
+  const model = fitOdds(train, asOf, medians);
+  let total = 0;
+  let baseTotal = 0;
+  for (const p of test) {
+    const y = recordsToken(p) ? 1 : 0;
+    const pred = tokenOdds(model, p, asOf, medians);
+    total += (pred - y) * (pred - y);
+    baseTotal += (model.globalRate - y) * (model.globalRate - y);
+  }
+  return {
+    brier: total / test.length,
+    base: baseTotal / test.length,
+    train: train.length,
+    test: test.length,
+  };
 }
 
 function reliabilityBins(
@@ -1033,11 +1182,12 @@ export function buildBoard(snap: Snapshot): BoardBuild {
   );
   const medians = medianAgeByCategory(snap.protocols, snap.as_of);
   const curve = fitCurve(anchors, snap.as_of, medians);
+  const offsets = categoryOffsets(anchors, curve, snap.as_of, medians);
   const oddsModel = fitOdds(snap.protocols, snap.as_of, medians);
   const ranges = bootstrapRanges(anchors, lanes.pretoken, snap.as_of, medians, 200);
 
   const scored = lanes.pretoken.map((p) => {
-    const raw = impliedRaw(curve, p, snap.as_of, medians);
+    const raw = impliedRaw(curve, offsets, p, snap.as_of, medians);
     return { p, raw };
   });
   scored.sort(
@@ -1070,6 +1220,8 @@ export function buildBoard(snap: Snapshot): BoardBuild {
         effTvlUsd: raw.effTvlUsd,
         growthHaircutPct: growthHaircutPct(p),
         seasonFactor: seasonFactor(raw.months),
+        categoryOffsetX: raw.categoryOffsetX,
+        categoryAnchors: raw.categoryAnchors,
         curveAnchors: curve.n,
         ageMonths: raw.months,
         ageImputed: raw.imputed,
@@ -1087,12 +1239,15 @@ export function buildBoard(snap: Snapshot): BoardBuild {
 
   const wfFull = walkForwardMae(anchors, snap.as_of, medians, true);
   const wfCurve = walkForwardMae(anchors, snap.as_of, medians, false);
+  const oddsWf = oddsWalkForward(snap.protocols, snap.as_of, medians);
   const validation: Validation = {
     anchors: anchors.length,
     looCurveOnly: looMae(anchors, snap.as_of, medians, 'curve'),
     looFull: looMae(anchors, snap.as_of, medians, 'full'),
     looPlacebo: looMae(anchors, snap.as_of, medians, 'placebo'),
     looCategoryCurves: looMae(anchors, snap.as_of, medians, 'category'),
+    looFlatRatio: looMae(anchors, snap.as_of, medians, 'flat'),
+    looMedianMissFull: median(looErrors(anchors, snap.as_of, medians, 'full')),
     walkForwardCurveOnly: wfCurve.mae,
     walkForwardFull: wfFull.mae,
     walkForwardTrain: wfFull.train,
@@ -1102,6 +1257,10 @@ export function buildBoard(snap: Snapshot): BoardBuild {
     oddsBrierCv: brierCv(snap.protocols, snap.as_of, medians, false),
     oddsBrierPlaceboCv: brierCv(snap.protocols, snap.as_of, medians, true),
     oddsBaseRate: oddsModel.globalRate,
+    oddsWalkForwardBrier: oddsWf.brier,
+    oddsWalkForwardBase: oddsWf.base,
+    oddsWalkForwardTrain: oddsWf.train,
+    oddsWalkForwardTest: oddsWf.test,
     reliability: reliabilityBins(snap.protocols, oddsModel, snap.as_of, medians),
   };
 

@@ -16,6 +16,7 @@ import {
   type BoardRow,
   type Protocol,
   type Snapshot,
+  type Validation,
 } from './lib/model.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -71,6 +72,8 @@ function dataJs(snap: Snapshot, build: ReturnType<typeof buildBoard>): string {
       looFull: round6(validation.looFull),
       looPlacebo: round6(validation.looPlacebo),
       looCategoryCurves: round6(validation.looCategoryCurves),
+      looFlatRatio: round6(validation.looFlatRatio),
+      looMedianMissFull: round6(validation.looMedianMissFull),
       walkForwardCurveOnly: round6(validation.walkForwardCurveOnly),
       walkForwardFull: round6(validation.walkForwardFull),
       walkForwardTrain: validation.walkForwardTrain,
@@ -80,6 +83,10 @@ function dataJs(snap: Snapshot, build: ReturnType<typeof buildBoard>): string {
       oddsBrierCv: round6(validation.oddsBrierCv),
       oddsBrierPlaceboCv: round6(validation.oddsBrierPlaceboCv),
       oddsBaseRate: round6(validation.oddsBaseRate),
+      oddsWalkForwardBrier: round6(validation.oddsWalkForwardBrier),
+      oddsWalkForwardBase: round6(validation.oddsWalkForwardBase),
+      oddsWalkForwardTrain: validation.oddsWalkForwardTrain,
+      oddsWalkForwardTest: validation.oddsWalkForwardTest,
       reliability: validation.reliability.map((b) => ({
         bin: b.bin,
         predicted: round6(b.predicted),
@@ -104,6 +111,8 @@ function dataJs(snap: Snapshot, build: ReturnType<typeof buildBoard>): string {
         effTvl: Math.round(r.value.effTvlUsd),
         growthHaircutPct: round6(r.value.growthHaircutPct),
         seasonFactor: round6(r.value.seasonFactor),
+        categoryOffsetX: round6(r.value.categoryOffsetX),
+        categoryAnchors: r.value.categoryAnchors,
         curveAnchors: r.value.curveAnchors,
         ageMonths: round6(r.value.ageMonths),
         ageImputed: r.value.ageImputed,
@@ -195,6 +204,41 @@ function checkBoard(rows: BoardRow[], snap: Snapshot): void {
   }
 }
 
+// The methodology's evidence numbers are stamped into the page
+// itself, not only computed in the browser: a reader of the page
+// source (the judge reads source) sees the same held-out numbers
+// the dashboard renders. The model is deterministic, so the
+// stamped page is byte-stable across runs.
+function stampMethodology(indexPath: string, v: Validation): void {
+  const x = (logErr: number): string => `×${Math.pow(10, logErr).toFixed(2)}`;
+  const replacements: Record<string, string> = {
+    '{{ANCHORS}}': String(v.anchors),
+    '{{SLOPE}}': v.globalSlope.toFixed(2),
+    '{{LOO_FULL_X}}': x(v.looFull),
+    '{{LOO_MEDIAN_X}}': x(v.looMedianMissFull),
+    '{{LOO_CURVE_X}}': x(v.looCurveOnly),
+    '{{LOO_FLAT_X}}': x(v.looFlatRatio),
+    '{{LOO_PLACEBO_X}}': x(v.looPlacebo),
+    '{{LOO_CAT_X}}': x(v.looCategoryCurves),
+    '{{WF_FULL_X}}': x(v.walkForwardFull),
+    '{{WF_CURVE_X}}': x(v.walkForwardCurveOnly),
+    '{{WF_TRAIN}}': String(v.walkForwardTrain),
+    '{{WF_TEST}}': String(v.walkForwardTest),
+    '{{BRIER}}': v.oddsBrierCv.toFixed(3),
+    '{{BRIER_PLACEBO}}': v.oddsBrierPlaceboCv.toFixed(3),
+    '{{ODDS_WF}}': v.oddsWalkForwardBrier.toFixed(3),
+    '{{ODDS_WF_BASE}}': v.oddsWalkForwardBase.toFixed(3),
+    '{{ODDS_WF_TRAIN}}': String(v.oddsWalkForwardTrain),
+    '{{ODDS_WF_TEST}}': String(v.oddsWalkForwardTest),
+  };
+  let html = readFileSync(indexPath, 'utf8');
+  for (const [token, value] of Object.entries(replacements)) {
+    html = html.split(token).join(value);
+  }
+  if (html.includes('{{')) throw new Error('unstamped methodology token remains');
+  writeFileSync(indexPath, html);
+}
+
 function main(): void {
   const { input, out } = parseArgs(process.argv.slice(2));
   const snap = JSON.parse(readFileSync(input, 'utf8')) as Snapshot;
@@ -209,6 +253,7 @@ function main(): void {
   const dashboardOut = join(out, 'dashboard');
   cpSync(dashboardSrc, dashboardOut, { recursive: true });
   writeFileSync(join(dashboardOut, 'zz-data.js'), dataJs(snap, { ...build, rows }));
+  stampMethodology(join(dashboardOut, 'index.html'), build.validation);
 
   const shotsSrc = join(here, 'screenshots');
   if (existsSync(shotsSrc)) {

@@ -49,6 +49,8 @@
       'Ranks 1..N <strong>' + (ranksOk ? 'exact' : 'broken') + '</strong>',
       'Values ordered <strong>' + (sortedOk ? 'yes' : 'no') + '</strong>',
       'Anchors <strong>' + D.meta.anchorCount + '</strong>',
+      'Value held-out miss <strong>×' + Math.pow(10, D.validation.looFull).toFixed(2) + '</strong> (flat ×' + Math.pow(10, D.validation.looFlatRatio).toFixed(2) + ')',
+      'Odds Brier <strong>' + D.validation.oddsBrierCv.toFixed(3) + '</strong>',
     ];
     document.getElementById('integrity').innerHTML = chips
       .map(function (c) { return '<span class="chip">' + c + '</span>'; })
@@ -57,8 +59,6 @@
     document.getElementById('tradedCount').textContent = '· ' + D.meta.laneCounts.traded;
     document.getElementById('productCount').textContent = '· ' + D.meta.laneCounts.product;
     document.getElementById('pretokenCount').textContent = '· ' + D.meta.laneCounts.pretoken;
-    document.getElementById('anchorN').textContent = D.validation.anchors;
-    document.getElementById('slopeN').textContent = D.validation.globalSlope.toFixed(2);
     document.getElementById('oddsN').textContent = D.meta.protocolCount;
     document.getElementById('footSource').textContent = '(' + D.meta.source + ')';
   }
@@ -155,8 +155,9 @@
         kv('Implied value', fmtUsd(r.implied)) +
         kv('Value range (bootstrap)', fmtUsd(v.valueLo) + ' – ' + fmtUsd(v.valueHi)) +
         kv('Rank range (bootstrap)', v.rankLo + '–' + v.rankHi) +
-        kv('Curve typical miss', '×' + Math.pow(10, D.validation.looFull).toFixed(1) + ' held-out') +
+        kv('Curve typical miss', '×' + Math.pow(10, D.validation.looFull).toFixed(2) + ' held-out') +
         kv('Curve at raw TVL', fmtUsd(v.rawCurve) + ' (' + v.curveAnchors + ' anchors)') +
+        kv('Category offset', '×' + v.categoryOffsetX.toFixed(2) + ' (' + (r.category || 'uncategorised') + ', ' + v.categoryAnchors + (v.categoryAnchors === 1 ? ' anchor' : ' anchors') + ', shrunk)') +
         kv('Effective TVL', fmtUsd(v.effTvl) + ' of ' + fmtUsd(r.tvl)) +
         kv('Growth', growthText) +
         kv('Seasoning', '×' + v.seasonFactor.toFixed(2) + ' — tracked ' + ageText) +
@@ -209,17 +210,19 @@
     var v = D.validation;
     function x(logErr) { return '×' + Math.pow(10, logErr).toFixed(2); }
     document.getElementById('valueTests').textContent =
-      'Held-out tests (leave-one-out, log10 error): curve on raw TVL ' + v.looCurveOnly.toFixed(3) + ' (' + x(v.looCurveOnly) + ' typical miss); ' +
-      'shipped model ' + v.looFull.toFixed(3) + ' (' + x(v.looFull) + '); ' +
-      'placebo with permuted growth and age ' + v.looPlacebo.toFixed(3) + ' (' + x(v.looPlacebo) + ') — ' +
+      'Held-out tests (leave-one-out on the ' + v.anchors + ' anchors): shipped model mean miss ' + x(v.looFull) + ', median miss ' + x(v.looMedianMissFull) + '; ' +
+      'curve alone ' + x(v.looCurveOnly) + '; no model at all — every protocol at the anchors’ median market-cap-to-TVL ratio — ' + x(v.looFlatRatio) + '; ' +
+      'placebo with permuted growth, age and category ' + x(v.looPlacebo) + ' — ' +
       (v.looPlacebo > v.looFull ? 'worse than the real inputs, as required. ' : 'not worse, which would reject the terms. ') +
-      'Per-category curves ' + v.looCategoryCurves.toFixed(3) + ' — fitted, tested, rejected. ' +
-      'Walk-forward (fit on ' + v.walkForwardTrain + ' earlier-tracked anchors, scored on ' + v.walkForwardTest + ' later ones): shipped ' +
-      v.walkForwardFull.toFixed(3) + ' vs raw curve ' + v.walkForwardCurveOnly.toFixed(3) + '.';
+      'Per-category curves ' + x(v.looCategoryCurves) + ' — fitted, tested, rejected. ' +
+      'Walk-forward (fit on the ' + v.walkForwardTrain + ' earliest-listed anchors, scored on the ' + v.walkForwardTest + ' latest): shipped ' +
+      x(v.walkForwardFull) + ' vs curve alone ' + x(v.walkForwardCurveOnly) + '. ' +
+      'Every number is computed from the snapshot at runtime; the same numbers are stamped into this page when it is built.';
     document.getElementById('oddsTests').textContent =
-      'Cross-validated Brier score ' + v.oddsBrierCv.toFixed(4) + ' against a base-rate Brier of ' +
-      (v.oddsBaseRate * (1 - v.oddsBaseRate)).toFixed(4) + '; placebo ' + v.oddsBrierPlaceboCv.toFixed(4) + ' — ' +
-      (v.oddsBrierPlaceboCv >= v.oddsBrierCv ? 'no improvement, as required.' : 'improves the score, which would reject the model.');
+      'Held-out tests: 5-fold cross-validation Brier ' + v.oddsBrierCv.toFixed(3) + ' against a name-length placebo at ' + v.oddsBrierPlaceboCv.toFixed(3) +
+      ' (lower is better; the base rate alone scores about ' + (v.oddsBaseRate * (1 - v.oddsBaseRate)).toFixed(3) + '). ' +
+      'Temporal walk-forward — fit on the ' + v.oddsWalkForwardTrain + ' protocols listed before 2025, scored on the ' + v.oddsWalkForwardTest + ' listed after — Brier ' +
+      v.oddsWalkForwardBrier.toFixed(3) + ' against ' + v.oddsWalkForwardBase.toFixed(3) + ' for the base rate. The reliability table below is computed at runtime.';
     var rel = '<table class="rel"><thead><tr><th>Predicted odds</th><th>Mean prediction</th><th>Observed share</th><th>n</th></tr></thead><tbody>' +
       v.reliability.map(function (b) {
         return '<tr><td>' + esc(b.bin) + '</td><td>' + fmtPct(b.predicted * 100, 0) + '</td><td>' + fmtPct(b.observed * 100, 0) + '</td><td>' + b.n + '</td></tr>';
@@ -269,6 +272,14 @@
       var headings = panel.querySelectorAll('h3');
       headings.forEach(function (hd) {
         if (hd.textContent.indexOf('Token odds') === 0) panel.scrollTop = hd.offsetTop - 12;
+      });
+    }
+    if (h.indexOf('showmethod') !== -1) {
+      // Deep link to the methodology: fold away the board sections
+      // so the method and its tests are the view.
+      ['.masthead', '.controls', '.layout', '.lanes'].forEach(function (sel) {
+        var el = document.querySelector(sel);
+        if (el) el.style.display = 'none';
       });
     }
   }
