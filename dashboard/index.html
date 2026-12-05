@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Token Launch Radar — pre-token protocols ranked by implied value</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="masthead">
+  <div class="masthead-inner">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"></div>
+      <div>
+        <h1>Token Launch Radar</h1>
+        <p class="tagline">Protocols that record no token yet, ranked by what a token would be worth if their record stayed as it is — and what it costs to farm each one.</p>
+      </div>
+    </div>
+    <div class="integrity" id="integrity" aria-label="Integrity strip"></div>
+  </div>
+</header>
+
+<main>
+  <section class="controls" aria-label="Board controls">
+    <label class="control grow">
+      <span>Search</span>
+      <input id="search" type="search" placeholder="Protocol name or slug">
+    </label>
+    <label class="control">
+      <span>Verdict</span>
+      <select id="verdict">
+        <option value="">All verdicts</option>
+        <option value="farm">Farm</option>
+        <option value="watch">Watch</option>
+        <option value="skip">Skip</option>
+      </select>
+    </label>
+    <label class="control">
+      <span>Category</span>
+      <select id="category"><option value="">All categories</option></select>
+    </label>
+    <label class="control">
+      <span>Chain</span>
+      <select id="chain"><option value="">All chains</option></select>
+    </label>
+    <label class="control check">
+      <input id="watchlistOnly" type="checkbox">
+      <span>Watchlist only</span>
+    </label>
+    <label class="control">
+      <span>Sort by</span>
+      <select id="sort">
+        <option value="rank">Rank (implied value)</option>
+        <option value="odds">Token odds</option>
+        <option value="ev">Expected value</option>
+        <option value="tvl">TVL</option>
+        <option value="change7d">7-day change</option>
+      </select>
+    </label>
+  </section>
+
+  <div class="layout">
+    <section class="board-wrap" aria-label="Ranked board">
+      <div class="board-head">
+        <h2>Ranked board</h2>
+        <p id="boardCount" class="muted"></p>
+      </div>
+      <table class="board">
+        <thead>
+          <tr>
+            <th class="num">Rank</th>
+            <th>Protocol</th>
+            <th class="num">Implied value</th>
+            <th class="num">Rank range</th>
+            <th class="num">Token odds</th>
+            <th class="num">Expected value</th>
+            <th>Verdict</th>
+            <th class="num">TVL</th>
+            <th class="num">7d</th>
+          </tr>
+        </thead>
+        <tbody id="boardBody"></tbody>
+      </table>
+      <p class="muted small">Implied value is this board's claim, derived from the snapshot's own figures; it is what a token would be worth if the protocol's record stayed as it is, not a prediction that one is coming. Rank range is the 10–90% bootstrap band over resampled peer anchors. Token odds are peer-record odds: the share of comparable protocols that record a token.</p>
+    </section>
+
+    <aside class="detail" id="detail" aria-label="Protocol detail">
+      <div class="detail-empty">
+        <h2>Protocol detail</h2>
+        <p>Select any row to see how its implied value is built, what its token odds rest on, and the costed farm plan with its break-even share.</p>
+      </div>
+    </aside>
+  </div>
+
+  <section class="lanes" aria-label="All protocols accounted for">
+    <h2>Every protocol accounted for</h2>
+    <p class="muted">The snapshot holds <span id="laneTotal"></span> protocols. Each one sits in exactly one lane, so nothing is silently dropped: protocols that already record a token anchor the value model, wrapped and staked products of traded tokens are set aside with their reason, and the rest are ranked above.</p>
+    <div class="lane-grid">
+      <article class="lane-card">
+        <h3>Already traded <span class="lane-count" id="tradedCount"></span></h3>
+        <p class="muted small">These record a token, so they are not launch candidates. The ones with a market cap anchor the size curves; the largest anchors are listed with their market-cap-to-TVL ratio.</p>
+        <ul id="anchorList" class="mini-list"></ul>
+      </article>
+      <article class="lane-card">
+        <h3>Products set aside <span class="lane-count" id="productCount"></span></h3>
+        <p class="muted small">Wrapped, staked, bridged and exchange products of tokens that already trade, plus versioned redeploys. A token for the wrapper is not a launch still to come, so these are named and excluded, never ranked.</p>
+        <ul id="productList" class="mini-list"></ul>
+      </article>
+      <article class="lane-card">
+        <h3>Pre-token, ranked <span class="lane-count" id="pretokenCount"></span></h3>
+        <p class="muted small">Protocols that record no token and are not products of one. The house watchlist — at or above the snapshot floor — is the floor of this lane, never its ceiling: the board ranks the smaller ones too, because the early ones are what a radar exists to find.</p>
+        <ul id="pretokenList" class="mini-list"></ul>
+      </article>
+    </div>
+  </section>
+
+  <section class="method" aria-label="Methodology and validation">
+    <h2>Method, and the tests it had to pass</h2>
+    <div class="method-grid">
+      <article>
+        <h3>Value model</h3>
+        <p>Anchors are the <span id="anchorN"></span> protocols that record both a token and a market cap. The model is one global size curve — log market cap on log TVL, slope <span id="slopeN"></span> — fitted on the anchors' <em>effective</em> TVL: raw TVL haircut for a seven-day growth spike (TVL bought by incentives mean-reverts, and the anchors' own regression puts a negative sign on momentum) and seasoned by tracking age, so TVL that arrived last month counts for less than TVL that stayed. Per-category curves were fitted too and rejected: held out, they lose to the global curve, so the board does not use them.</p>
+        <p id="valueTests" class="testline"></p>
+        <p>The placebo feeds the shipped model another protocol's growth and age. If permuted inputs did as well as real ones, the terms would be noise and this board would say so; the test line above is computed from the snapshot at runtime, not typed in.</p>
+      </article>
+      <article>
+        <h3>Token odds</h3>
+        <p>The snapshot carries no launch dates, so the odds model estimates what the peers' record supports: a logistic model of "records a token" on tracking age, seven-day growth, the category's token rate and size, fitted on all <span id="oddsN"></span> protocols. For a pre-token protocol the output is the share of comparable peers that carry a token — peer-record odds, labelled as such wherever they appear.</p>
+        <p id="oddsTests" class="testline"></p>
+        <div id="reliability"></div>
+      </article>
+      <article>
+        <h3>Farm plans</h3>
+        <p>Every plan runs twelve weekly sessions on the protocol's first listed chain — farming happens where the protocol operates, not on whichever chain is cheapest. Costs are gas at the stated per-chain weekly rate, capital locked for the season priced against a 4.2% T-bill baseline, and 0.3% of capital in fees and slippage. The reward side assumes an airdrop pool of 5% of implied launch value, realized at 60% of the model's claim, shared across an estimated farmer count of one per $100k of TVL, with the median farmer receiving 12% of the mean share. Each row prints its break-even allocation — in dollars and as a multiple of that median share — so the assumptions can be disagreed with in numbers.</p>
+        <p>Verdicts follow the arithmetic: <strong>farm</strong> when expected value is positive after costs, <strong>watch</strong> when the plan is close and the odds carry it, <strong>skip</strong> when the break-even share is out of reach. A skip row still carries its cheap monthly checks, because "do nothing yet, and here is what would change that" is a plan too.</p>
+      </article>
+      <article>
+        <h3>Limits, stated plainly</h3>
+        <p>DefiLlama's record is not proof: a protocol listed here as pre-token records no token in the snapshot, which is not the same as having none. The snapshot carries no parent-protocol field, so a product identifiable only by its parent record cannot be separated below the floor. Tracking age starts when DefiLlama began following a protocol, not when it launched. Seven-day growth is one week, not a trend. The farmer-count and pool-share assumptions are the plan's softest numbers, which is why every row shows the break-even share that would make it pay under any pool assumption the reader prefers.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>Built from the sealed snapshot <span id="footSource"></span>. Implied values are this entry's own claims, derived from the snapshot's figures and tested as shown above; no value here is a promise that a token is coming.</p>
+</footer>
+
+<script src="zz-data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
