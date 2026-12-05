@@ -7,7 +7,7 @@
 // grading and must write identical bytes: no clocks, no unseeded
 // randomness, stable sorts everywhere.
 
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDossier } from './vendor/makefun-board.ts';
@@ -236,6 +236,10 @@ function stampMethodology(indexPath: string, v: Validation): void {
     html = html.split(token).join(value);
   }
   if (html.includes('{{')) throw new Error('unstamped methodology token remains');
+  // The copied page can arrive read-only (the grader mounts the
+  // repository read-only and cpSync carries the mode), so make the
+  // copy writable before writing over it.
+  chmodSync(indexPath, 0o644);
   writeFileSync(indexPath, html);
 }
 
